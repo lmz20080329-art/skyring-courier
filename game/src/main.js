@@ -1,244 +1,278 @@
-import {
-   COURSES,
-   buildCourse,
-   makeRng
+import { WIDTH, HEIGHT, COURSES, clamp } from './courses.js';
+import { Input } from './input.js';
+import { createPlane, beginRoll, updatePlane, poseScreenshot } from './plane.js';
+import { World } from './world.js';
+import { AudioEngine } from './audio.js';
+import { Renderer, createRenderContext } from './render.js';
+
+const canvas = document.getElementById('flight');
+if (!canvas) {
+  throw new Error('Skyring Courier requires a canvas with id "flight".');
 }
-from './courses.js';
+canvas.width = WIDTH;
+canvas.height = HEIGHT;
+const context = createRenderContext(canvas);
+const renderer = new Renderer(canvas, context);
+const audio = new AudioEngine();
+let selectedCourse = 0;
+let course = COURSES[selectedCourse];
+let plane = createPlane(course);
+let world = new World(course, audio);
+let screen = 'title';
+let muted = false;
+let pausedFrom = 'playing';
+let elapsedClock = 0;
+let previousFrame = performance.now();
+let shotMode = new URLSearchParams(window.location.search).get('shot');
+let shotPrepared = false;
+let shotFrames = 0;
+let titleWorlds = new Map();
 
-import {
-   Input
-}
-from './input.js';
-
-import {
-   createPlane,
-   updatePlane
-}
-from './plane.js';
-
-import {
-   createWorld,
-   updateWorld
-}
-from './world.js';
-
-import {
-   renderScene
-}
-from './render.js';
-
-import {
-   FlightAudio
-}
-from './audio.js';
-
-const canvas=document.querySelector('#flight'),
-ctx=canvas.getContext('2d',
-{
-  alpha:false
-}
-);
-
-const params=new URLSearchParams(location.search),
-shot=params.get('shot');
-
-const audio=new FlightAudio();
-
-const game={
-  courses:COURSES,
-  courseIndex:shot==='night'?2:0,
-  course:COURSES[shot==='night'?2:0],
-  plane:createPlane(),
-  world:null,
-  screen:'title',
-  timeLimit:210,
-  bestScore:0,
-  grade:'A',
-  muted:false,
-  shotMode:!!shot,
-  shotFrames:0,
-  last:0,
-  now:0
-}
-;
-
-game.world=createWorld(game.course);
-
-try{
-  game.bestScore=Number(localStorage.getItem('skyring-best')||0)
-}
-catch{
-  
-}
-const input=new Input(canvas,
-()=>audio.start());
-
-function startCourse(){
-  game.course=COURSES[game.courseIndex];
-  game.plane=createPlane();
-  game.world=createWorld(game.course);
-  game.timeLimit=game.course.time;
-  game.screen='play';
-  audio.start()
-}
-function finish(success){
-  if(game.screen!=='play')return;
-  game.screen=success?'finish':'crash';
-  if(success){
-    const ratio=game.world.ringsHit/game.world.rings.length;
-    const score=game.world.score+(game.plane.landed?1800:0)+Math.max(0,
-    Math.round((game.timeLimit-game.world.elapsed)*5));
-    game.world.score=score;
-    game.grade=ratio>.9&&score>13000?'S':ratio>.72?'A':ratio>.48?'B':'C';
-    if(score>game.bestScore){
-      game.bestScore=score;
-      try{
-        localStorage.setItem('skyring-best',
-        String(score))
-      }
-      catch{
-        
-      }
-      
+function bestMap() {
+  const result = {};
+  for (const item of COURSES) {
+    try {
+      result[item.id] = Math.max(0, Number(localStorage.getItem(`skyring.best.${item.id}`)) || 0);
+    } catch {
+      result[item.id] = 0;
     }
-    audio.event('land')
   }
-  else audio.event('crash')
+  return result;
 }
-function processMenu(){
-  if(input.consume('mute')){
-    game.muted=!game.muted;
-    audio.setMuted(game.muted)
-  }
-  if(input.consume('pause')){
-    if(game.screen==='play')game.screen='paused';
-    else if(game.screen==='paused')game.screen='play'
-  }
-  if(input.consume('restart')){
-    if(game.screen==='title')startCourse();
-    else startCourse()
-  }
-  if(game.screen==='title'){
-    
-  if(input.keys.has('Digit1'))game.courseIndex=0;
-    if(input.keys.has('Digit2'))game.courseIndex=1;
-    if(input.keys.has('Digit3'))game.courseIndex=2;
-    
-  if(input.consume('start')){
-      if(input.pointer.active){
-        const y=input.pointer.y;
-        if(y>=360&&y<492)game.courseIndex=Math.floor((y-360)/44)
-      }
-      startCourse()
-    }
-    
-  }
-  else if((game.screen==='finish'||game.screen==='crash')&&input.consume('start'))startCourse();
-  
-}
-function step(dt){
-  game.now+=dt;
-  processMenu();
-  if(game.screen!=='play')return;
-  const events={
-    
-  }
-  ;
-  updatePlane(game.plane,
-  input,
-  dt,
-  game.course,
-  events);
-  if(events.roll)audio.event('roll');
-  updateWorld(game.world,
-  game.plane,
-  dt,
-  events);
-  if(events.ring)audio.event('ring');
-  if(events.star)audio.event('star');
-  if(events.hazard)audio.event('hazard');
-  if(game.plane.stall&&Math.floor(game.now*2)%2===0)audio.event('warning');
-  audio.update(game.plane);
-  
-  const runway=game.world.runwayZ-game.plane.distance;
-  
-  if(game.world.routeFinished&&runway<240){
-    if(game.plane.altitude<1450&&game.plane.speed<158&&Math.abs(game.plane.x)<.28){
-      game.plane.landed=true;
-      finish(true)
-    }
-    else if(runway<35)finish(false)
-  }
-  if(game.world.elapsed>=game.timeLimit||game.plane.fuel<=0)finish(false);
-  
-  if(events.crash)finish(false);
-  
-}
-function shotSetup(){
-  const c=shot==='night'?COURSES[2]:COURSES[0];
-  game.courseIndex=COURSES.indexOf(c);
-  game.course=c;
-  game.world=createWorld(c);
-  game.plane=createPlane();
-  game.plane.distance=shot==='ring'?1900:1750;
-  game.plane.altitude=2840;
-  game.plane.speed=184;
-  game.plane.heading=18;
-  game.plane.bank=shot==='play'?7:3;
-  game.plane.x=0;
-  game.plane.fuel=82;
-  game.plane.verticalSpeed=420;
-  game.world.rings.slice(0,4).forEach(r=>r.passed=true);
-  game.world.ringsHit=4;
-  game.world.score=12400;
-  game.world.starsCollected=3;
-  const hero=game.world.rings[4];
-  hero.passed=false;hero.x=0;hero.y=game.plane.y;hero.z=game.plane.distance+(shot==='ring'?470:1050);hero.radius=shot==='ring'?.27:.55;
-  game.timeLimit=c.time;
-  game.screen=shot==='title'?'title':'play';
-  
-  if(shot==='ring')game.plane.bank=3;
-  if(shot==='night')game.plane.bank=-8;
-  // A deterministic random stream keeps any transient particles reproducible.
-    let rng=makeRng(c.seed+777);
-  Math.random=()=>rng();
-  for(let i=0;i<26;i++){
-    const a=rng()*Math.PI*2;
-    const speed=25+rng()*70;
-    game.world.particles.push({
-      x:640+(rng()-.5)*190,
-      y:360+(rng()-.5)*110,
-      vx:Math.cos(a)*speed,
-      vy:Math.sin(a)*speed,
-      life:.55+rng()*.6,
-      max:1.15,
-      color:i%3===0?'#fff0aa':'#9feaff',
-      size:2+rng()*3
-    });
-  }
-  
-}
-if(game.shotMode)shotSetup();
 
-function frame(ts){
-  const dt=game.shotMode?0:Math.min(.04,
-  (ts-game.last)/1000||0);
-  game.last=ts;
-  if(!game.shotMode)step(dt);
-  renderScene(ctx,
-  game,
-  game.now);
-  
-  if(game.shotMode&&!window.__shotReady){
-    game.shotFrames++;
-    if(game.shotFrames>8)window.__shotReady=true
+function makeTitleWorld(item) {
+  let title = titleWorlds.get(item.id);
+  if (!title) {
+    title = new World(item, audio);
+    title.score = 7350;
+    title.ringsPassed = 2;
+    title.nextRing = 2;
+    title.starsCollected = 1;
+    titleWorlds.set(item.id, title);
   }
-  requestAnimationFrame(frame)
+  return title;
 }
+
+function rebuild(itemIndex, returnToTitle = false) {
+  selectedCourse = clamp(itemIndex, 0, COURSES.length - 1);
+  course = COURSES[selectedCourse];
+  plane = createPlane(course);
+  world = new World(course, audio);
+  screen = returnToTitle ? 'title' : 'playing';
+  pausedFrom = 'playing';
+  if (!returnToTitle) {
+    titleWorlds.clear();
+  }
+}
+
+const input = new Input(canvas, () => audio.start());
+
+function startRoute() {
+  audio.start();
+  if (screen === 'title' || screen === 'crashed' || screen === 'finished') {
+    rebuild(selectedCourse);
+  }
+}
+
+function togglePause() {
+  if (screen === 'playing') {
+    pausedFrom = 'playing';
+    screen = 'paused';
+  } else if (screen === 'paused') {
+    screen = pausedFrom;
+  }
+}
+
+function handleClick(action) {
+  const { x, y } = action;
+  if (screen === 'title') {
+    if (y >= 220 && y <= 324) {
+      const index = Math.floor((x - 326) / 205);
+      if (index >= 0 && index < COURSES.length) {
+        selectedCourse = index;
+        course = COURSES[index];
+        return;
+      }
+    }
+    startRoute();
+  } else if (screen === 'paused') {
+    screen = pausedFrom;
+  } else if (screen === 'crashed' || screen === 'finished') {
+    startRoute();
+  }
+}
+
+function processActions(actions) {
+  for (const action of actions) {
+    if (typeof action === 'object' && action.type === 'click') {
+      handleClick(action);
+      continue;
+    }
+    if (action === 'blur' && screen === 'playing') {
+      pausedFrom = 'playing';
+      screen = 'paused';
+      continue;
+    }
+    if (action === 'roll') {
+      if (screen === 'playing' && beginRoll(plane)) {
+        audio.play('roll');
+      }
+      continue;
+    }
+    if (action === 'mute') {
+      muted = audio.toggleMute();
+      continue;
+    }
+    if (action === 'pause') {
+      togglePause();
+      continue;
+    }
+    if (action === 'restart') {
+      if (screen !== 'title') {
+        rebuild(selectedCourse);
+      }
+      continue;
+    }
+    if (action === 'start') {
+      if (screen === 'title' || screen === 'crashed' || screen === 'finished') {
+        startRoute();
+      } else if (screen === 'paused') {
+        screen = pausedFrom;
+      }
+      continue;
+    }
+    if (action.startsWith('course') && screen === 'title') {
+      selectedCourse = Number(action.slice(6));
+      course = COURSES[selectedCourse];
+    }
+  }
+}
+
+function prepareShot() {
+  const index = shotMode === 'night' ? 2 : 0;
+  if (!['title', 'play', 'ring', 'night'].includes(shotMode)) {
+    shotMode = null;
+    return;
+  }
+  selectedCourse = index;
+  course = COURSES[index];
+  plane = createPlane(course);
+  world = new World(course, audio);
+  if (shotMode === 'title') {
+    screen = 'title';
+    plane.distance = 1180;
+    plane.altitude = 735;
+    plane.y = plane.altitude;
+    plane.speed = 165;
+    plane.bank = 0.08;
+    world.nextRing = 0;
+    return;
+  }
+  screen = 'playing';
+  poseScreenshot(plane, world, shotMode);
+  if (shotMode === 'ring') {
+    plane.x = world.layout.rings[3].x - 65;
+    plane.distance = world.layout.rings[3].z - 150;
+    plane.previousDistance = plane.distance;
+    plane.bank = -0.12;
+  }
+}
+
+prepareShot();
+
+function currentTitleScene() {
+  const titleWorld = makeTitleWorld(course);
+  titleWorld.bestByCourse = bestMap();
+  const sceneryPlane = createPlane(course);
+  sceneryPlane.distance = 360 + elapsedClock * 18;
+  sceneryPlane.altitude = 720 + Math.sin(elapsedClock * 0.7) * 35;
+  sceneryPlane.speed = 161;
+  sceneryPlane.heading = Math.sin(elapsedClock * 0.23) * 0.12;
+  sceneryPlane.bank = Math.sin(elapsedClock * 0.5) * 0.11;
+  sceneryPlane.bob = elapsedClock;
+  return { titleWorld, sceneryPlane };
+}
+
+function update(dt) {
+  elapsedClock += dt;
+  processActions(input.consume());
+  const controls = input.sample();
+  if (screen === 'playing') {
+    const wasRolling = plane.roll > 0;
+    updatePlane(plane, controls, world, dt);
+    if (plane.roll > 0) {
+      plane.scoreStyle = true;
+    } else if (wasRolling && plane.scoreStyle) {
+      world.rollBonus();
+      plane.scoreStyle = false;
+    }
+    world.update(plane, dt);
+    audio.update(plane);
+    if (plane.crash) {
+      screen = 'crashed';
+    } else if (world.finished) {
+      screen = 'finished';
+    }
+  } else if (screen === 'title') {
+    const scene = currentTitleScene();
+    scene.titleWorld.animate(dt);
+    scene.titlePlane = scene.sceneryPlane;
+  } else {
+    world.animate(dt);
+  }
+  return controls;
+}
+
+function render() {
+  let renderCourse = course;
+  let renderWorld = world;
+  let renderPlane = plane;
+  if (screen === 'title') {
+    const scene = currentTitleScene();
+    renderWorld = scene.titleWorld;
+    renderPlane = scene.sceneryPlane;
+  }
+  renderer.render({
+    course: renderCourse,
+    world: renderWorld,
+    plane: renderPlane,
+    screen,
+    time: elapsedClock,
+    selectedCourse,
+    courseList: COURSES,
+    muted,
+    hideBanner: Boolean(shotMode),
+  });
+  if (shotMode && !shotPrepared) {
+    shotFrames += 1;
+    if (shotFrames >= 5) {
+      shotPrepared = true;
+      window.__shotReady = true;
+    }
+  }
+}
+
+function frame(now) {
+  const dt = Math.min(0.04, Math.max(0, (now - previousFrame) / 1000));
+  previousFrame = now;
+  update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+
+window.__skyring = {
+  get screen() {
+    return screen;
+  },
+  get course() {
+    return course.id;
+  },
+  get score() {
+    return world.score;
+  },
+  get screenshotReady() {
+    return window.__shotReady === true;
+  },
+};
+
 requestAnimationFrame(frame);
-
-window.__skyring={
-  game,
-  startCourse
-}
-;

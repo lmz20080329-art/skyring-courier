@@ -1,188 +1,162 @@
-/** Small self-contained WebAudio soundscape; context starts only after a user gesture. */
-export class FlightAudio {
-  
+// A small WebAudio score generated at run time; no samples or remote assets.
+export class AudioEngine {
   constructor() {
-     this.ctx = null;
-     this.master = null;
-     this.engine = null;
-     this.engineGain = null;
-     this.wind = null;
-     this.windGain = null;
-     this.muted = false;
-    
+    this.context = null;
+    this.master = null;
+    this.engineOsc = null;
+    this.engineGain = null;
+    this.wind = null;
+    this.windGain = null;
+    this.muted = false;
+    this.ready = false;
   }
+
   start() {
-    
-    if (this.ctx) {
-       this.ctx.resume?.();
-       return;
-      
+    if (this.ready) {
+      if (this.context.state === 'suspended') {
+        this.context.resume();
+      }
+      return;
     }
-    const AC = window.AudioContext || window.webkitAudioContext;
-    
-    if (!AC) return;
-    
-    this.ctx = new AC();
-     this.master = this.ctx.createGain();
-     this.master.gain.value = .42;
-     this.master.connect(this.ctx.destination);
-    
-    this.engine = this.ctx.createOscillator();
-     this.engine.type = 'sawtooth';
-     this.engine.frequency.value = 88;
-    
-    this.engineGain = this.ctx.createGain();
-     this.engineGain.gain.value = .045;
-     this.engine.connect(this.engineGain);
-     this.engineGain.connect(this.master);
-     this.engine.start();
-    
-    const buffer = this.ctx.createBuffer(1,
-     this.ctx.sampleRate * 2,
-     this.ctx.sampleRate),
-     data = buffer.getChannelData(0);
-    
-    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * .28;
-    
-    this.wind = this.ctx.createBufferSource();
-     this.wind.buffer = buffer;
-     this.wind.loop = true;
-    
-    const filter = this.ctx.createBiquadFilter();
-     filter.type = 'lowpass';
-     filter.frequency.value = 700;
-    
-    this.windGain = this.ctx.createGain();
-     this.windGain.gain.value = 0;
-     this.wind.connect(filter);
-     filter.connect(this.windGain);
-     this.windGain.connect(this.master);
-     this.wind.start();
-    
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) {
+      return;
+    }
+    try {
+      this.context = new AudioContextClass();
+      this.master = this.context.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.55;
+      this.master.connect(this.context.destination);
+      this.engineOsc = this.context.createOscillator();
+      this.engineOsc.type = 'sawtooth';
+      this.engineGain = this.context.createGain();
+      this.engineGain.gain.value = 0.018;
+      const engineFilter = this.context.createBiquadFilter();
+      engineFilter.type = 'lowpass';
+      engineFilter.frequency.value = 630;
+      this.engineOsc.connect(engineFilter);
+      engineFilter.connect(this.engineGain);
+      this.engineGain.connect(this.master);
+      this.engineOsc.start();
+      const noise = this.makeNoiseBuffer(2);
+      this.wind = this.context.createBufferSource();
+      this.wind.buffer = noise;
+      this.wind.loop = true;
+      const windFilter = this.context.createBiquadFilter();
+      windFilter.type = 'lowpass';
+      windFilter.frequency.value = 620;
+      this.windGain = this.context.createGain();
+      this.windGain.gain.value = 0.002;
+      this.wind.connect(windFilter);
+      windFilter.connect(this.windGain);
+      this.windGain.connect(this.master);
+      this.wind.start();
+      this.ready = true;
+    } catch {
+      this.context = null;
+      this.ready = false;
+    }
   }
+
+  makeNoiseBuffer(seconds) {
+    const buffer = this.context.createBuffer(
+      1,
+      Math.floor(this.context.sampleRate * seconds),
+      this.context.sampleRate,
+    );
+    const data = buffer.getChannelData(0);
+    for (let index = 0; index < data.length; index += 1) {
+      data[index] = (Math.random() * 2 - 1) * 0.35;
+    }
+    return buffer;
+  }
+
   update(plane) {
-    
-    if (!this.ctx) return;
-    
-    const now = this.ctx.currentTime;
-    
-    this.engine.frequency.setTargetAtTime(72 + plane.throttle * 84,
-     now,
-     .12);
-    
-    this.engineGain.gain.setTargetAtTime(.025 + plane.throttle * .04,
-     now,
-     .16);
-    
-    this.windGain.gain.setTargetAtTime(Math.max(0,
-     (plane.speed - 100) / 1050),
-     now,
-     .25);
-    
-  }
-  setMuted(value) {
-     this.muted = value;
-     if (this.master) this.master.gain.setTargetAtTime(value ? 0 : .42,
-     this.ctx.currentTime,
-     .04);
-    
-  }
-  tone(freq,
-   duration,
-   type = 'sine',
-   gain = .16,
-   delay = 0) {
-    
-    if (!this.ctx || this.muted) return;
-    
-    const t = this.ctx.currentTime + delay,
-     osc = this.ctx.createOscillator(),
-     amp = this.ctx.createGain();
-    
-    osc.type = type;
-     osc.frequency.setValueAtTime(freq,
-     t);
-     amp.gain.setValueAtTime(.001,
-     t);
-     amp.gain.exponentialRampToValueAtTime(gain,
-     t + .025);
-     amp.gain.exponentialRampToValueAtTime(.001,
-     t + duration);
-    
-    osc.connect(amp);
-     amp.connect(this.master);
-     osc.start(t);
-     osc.stop(t + duration + .03);
-    
-  }
-  event(kind) {
-    
-    if (kind === 'ring') {
-       [660,
-       880,
-       1108].forEach((f,
-      i) => this.tone(f,
-      .24,
-      'sine',
-      .19,
-      i*.09));
-      
+    if (!this.ready || !this.context) {
+      return;
     }
-    if (kind === 'star') {
-       [880,
-      1320,
-      1760].forEach((f,
-      i) => this.tone(f,
-      .13,
-      'sine',
-      .13,
-      i*.055));
-      
-    }
-    if (kind === 'roll') this.tone(260,
-    .3,
-    'triangle',
-    .11);
-    
-    if (kind === 'hazard') {
-       this.tone(95,
-      .42,
-      'sawtooth',
-      .22);
-       this.tone(150,
-      .25,
-      'square',
-      .12,
-      .08);
-      
-    }
-    if (kind === 'warning') this.tone(520,
-    .12,
-    'square',
-    .09);
-    
-    if (kind === 'crash') {
-       this.tone(70,
-      .8,
-      'sawtooth',
-      .3);
-       this.tone(43,
-      .7,
-      'triangle',
-      .25,
-      .07);
-      
-    }
-    if (kind === 'land') [523,
-    659,
-    784,
-    1046].forEach((f,
-    i) => this.tone(f,
-    .38,
-    'sine',
-    .16,
-    i*.13));
-    
+    const now = this.context.currentTime;
+    const frequency = 74 + plane.throttle * 74 + plane.speed * 0.13;
+    this.engineOsc.frequency.setTargetAtTime(frequency, now, 0.12);
+    this.windGain.gain.setTargetAtTime(
+      plane.speed / 255 * 0.026,
+      now,
+      0.2,
+    );
   }
-  
+
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.master && this.context) {
+      this.master.gain.setTargetAtTime(
+        this.muted ? 0 : 0.55,
+        this.context.currentTime,
+        0.03,
+      );
+    }
+    return this.muted;
+  }
+
+  tone(frequency, duration, type = 'sine', volume = 0.16, slide = 0) {
+    if (!this.ready || !this.context || this.muted) {
+      return;
+    }
+    const oscillator = this.context.createOscillator();
+    const gain = this.context.createGain();
+    const now = this.context.currentTime;
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(frequency, now);
+    if (slide) {
+      oscillator.frequency.exponentialRampToValueAtTime(
+        Math.max(1, frequency + slide),
+        now + duration,
+      );
+    }
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(volume, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    oscillator.connect(gain);
+    gain.connect(this.master);
+    oscillator.start(now);
+    oscillator.stop(now + duration + 0.03);
+  }
+
+  play(event, strength = 1) {
+    if (!this.ready || this.muted) {
+      return;
+    }
+    if (event === 'ring') {
+      const base = 600 + Math.min(4, strength) * 90;
+      this.tone(base, 0.2, 'sine', 0.18);
+      setTimeout(() => this.tone(base * 1.5, 0.28, 'sine', 0.12), 48);
+      return;
+    }
+    if (event === 'star') {
+      [880, 1174, 1480].forEach((note, index) => {
+        setTimeout(() => this.tone(note, 0.13, 'triangle', 0.1), index * 45);
+      });
+      return;
+    }
+    if (event === 'warning') {
+      this.tone(310, 0.18, 'square', 0.08, -35);
+      return;
+    }
+    if (event === 'hazard') {
+      this.tone(160, 0.35, 'sawtooth', 0.2, -105);
+      return;
+    }
+    if (event === 'crash') {
+      this.tone(210, 0.8, 'sawtooth', 0.22, -175);
+      return;
+    }
+    if (event === 'landing') {
+      [392, 494, 587, 784].forEach((note, index) => {
+        setTimeout(() => this.tone(note, 0.34, 'triangle', 0.14), index * 120);
+      });
+      return;
+    }
+    if (event === 'roll') {
+      this.tone(740, 0.32, 'triangle', 0.09, 380);
+    }
+  }
 }
